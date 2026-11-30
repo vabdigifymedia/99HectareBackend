@@ -104,3 +104,64 @@ class VerifyOTPAuthRequest(BaseModel):
     full_name: str | None = None
     role: str = "buyer"
 
+
+# ── Specific Email Auth Flow Schemas ──────────────────────────────
+
+
+class EmailSignupSendOTPRequest(BaseModel):
+    email: EmailStr
+    full_name: str | None = None
+    role: str = "buyer"
+
+
+class EmailSignupVerifyOTPRequest(BaseModel):
+    email: EmailStr
+    otp: str
+    full_name: str | None = None
+    password: str | None = None
+    role: str = "buyer"
+
+
+class EmailLoginSendOTPRequest(BaseModel):
+    email: EmailStr
+
+
+class EmailLoginVerifyOTPRequest(BaseModel):
+    email: EmailStr
+    otp: str
+
+
+# ── Specific Phone Auth Flow Schemas ──────────────────────────────
+
+
+class PhoneSignupSendOTPRequest(BaseModel):
+    phone: str
+    full_name: str | None = None
+    role: str = "buyer"
+
+
+class PhoneSignupVerifyOTPRequest(BaseModel):
+    phone: str
+    otp: str
+    full_name: str | None = None
+    role: str = "buyer"
+
+
+class PhoneLoginSendOTPRequest(BaseModel):
+    phone: str
+
+
+class PhoneLoginVerifyOTPRequest(BaseModel):
+    phone: str
+    otp: str
+
+
+# ── Google OAuth2 Schemas ─────────────────────────────────────────
+
+
+class GoogleOAuthRequest(BaseModel):
+    credential: str | None = None  # Google ID token (e.g. from Google One-Tap or Google Identity Services)
+    access_token: str | None = None  # Google OAuth2 Access Token (from OAuth flow)
+    role: str = "buyer"
+
+

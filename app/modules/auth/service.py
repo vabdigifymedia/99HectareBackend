@@ -1,8 +1,10 @@
+import json
 import random
 import secrets
 import string
 from datetime import datetime, timedelta, timezone
 
+import httpx
 from jinja2 import Environment, FileSystemLoader
 from pathlib import Path
 
@@ -224,7 +226,7 @@ class AuthService:
         await self.db.commit()
 
         await EmailService.send_template_email(
-            to_email=settings.EMAIL,
+            to_email=user.email,
             subject="99-Hectare Email Verification Code",
             template_name="emails/otp.html",
             context={
@@ -388,8 +390,9 @@ class AuthService:
         await self.auth_repo.create_otp(otp_record)
         await self.db.commit()
 
+        target_email = clean_id if "@" in clean_id else (user.email if (user.email and "@" in user.email and not user.email.endswith("@99hectares.com")) else settings.EMAIL)
         await EmailService.send_template_email(
-            to_email=settings.EMAIL,
+            to_email=target_email,
             subject="99-Hectare OTP Code",
             template_name="emails/otp.html",
             context={
@@ -400,7 +403,7 @@ class AuthService:
 
         return {
             "otp": otp,
-            "message": f"OTP successfully sent to {settings.EMAIL}",
+            "message": f"OTP successfully sent to {target_email}",
             "identifier": identifier,
             "user_id": user.id,
         }
@@ -436,6 +439,14 @@ class AuthService:
         normalized_role = role.lower()
         if normalized_role in [r.value for r in UserRole]:
             user.role = normalized_role
+            if normalized_role == UserRole.AGENT.value:
+                existing_agent = await self.agent_repo.get_by_user_id(user.id)
+                if not existing_agent:
+                    self.db.add(Agent(user_id=user.id, email=user.email, phone=user.phone))
+            elif normalized_role == UserRole.BUILDER.value:
+                res = await self.db.execute(select(Builder).where(Builder.user_id == user.id))
+                if not res.scalar_one_or_none():
+                    self.db.add(Builder(user_id=user.id, company_name=user.full_name, email=user.email, phone=user.phone))
             if normalized_role == UserRole.AGENT.value:
                 existing_agent = await self.agent_repo.get_by_user_id(user.id)
                 if not existing_agent:
@@ -479,3 +490,411 @@ class AuthService:
     @staticmethod
     def _generate_otp(length: int = 6) -> str:
         return "".join(random.choices(string.digits, k=length))
+
+    # ── Specific Email Authentication Flow ─────────────────────────
+
+    async def send_email_signup_otp(
+        self,
+        email: str,
+        full_name: str | None = None,
+        role: str = "buyer",
+    ) -> dict:
+        clean_email = email.strip().lower()
+        existing = await self.user_repo.get_by_email(clean_email)
+        if existing and existing.is_verified:
+            raise ConflictException("Email is already registered and verified. Please proceed to login.")
+
+        if not existing:
+            user = User(
+                full_name=(full_name.strip() if full_name else clean_email.split("@")[0].replace(".", " ").title()),
+                email=clean_email,
+                phone=None,
+                password_hash=hash_password(secrets.token_urlsafe(16)),
+                role=role.lower() if role.lower() in [r.value for r in UserRole] else UserRole.BUYER.value,
+                is_active=True,
+                is_verified=False,
+            )
+            user = await self.user_repo.create(user)
+            await self.db.commit()
+        else:
+            user = existing
+            if full_name and full_name.strip():
+                user.full_name = full_name.strip()
+                await self.db.commit()
+
+        otp = self._generate_otp(6)
+        otp_record = OTPVerification(
+            user_id=user.id,
+            otp=otp,
+            purpose="email_signup",
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        )
+        await self.auth_repo.create_otp(otp_record)
+        await self.db.commit()
+
+        await EmailService.send_template_email(
+            to_email=clean_email,
+            subject="99-Hectare Registration Verification Code",
+            template_name="emails/otp.html",
+            context={"otp": otp, "expiry_minutes": 15},
+        )
+
+        return {
+            "otp": otp,
+            "message": f"Verification code sent to {clean_email}",
+            "email": clean_email,
+            "user_id": user.id,
+        }
+
+    async def verify_email_signup_otp(
+        self,
+        email: str,
+        otp: str,
+        full_name: str | None = None,
+        password: str | None = None,
+        role: str = "buyer",
+    ) -> dict:
+        clean_email = email.strip().lower()
+        user = await self.user_repo.get_by_email(clean_email)
+        if not user:
+            raise NotFoundException("No account found for this email. Please initiate signup first.")
+
+        otp_record = await self.auth_repo.get_latest_otp(user.id, "email_signup")
+        if not otp_record:
+            # Fallback to any latest OTP if requested via generic OTP flow
+            otp_record = await self.auth_repo.get_latest_otp_for_user(user.id)
+
+        if not otp_record:
+            raise BadRequestException("No active verification code found. Please request a new OTP.")
+
+        if otp_record.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
+            raise BadRequestException("Verification code has expired. Please request a new OTP.")
+
+        if otp_record.otp != otp.strip():
+            raise BadRequestException("Invalid verification code. Please check and try again.")
+
+        await self.auth_repo.mark_otp_verified(otp_record)
+        user.is_verified = True
+        user.is_active = True
+
+        if full_name and full_name.strip():
+            user.full_name = full_name.strip()
+
+        if password and password.strip():
+            user.password_hash = hash_password(password.strip())
+
+        normalized_role = role.lower()
+        if normalized_role in [r.value for r in UserRole]:
+            user.role = normalized_role
+            if normalized_role == UserRole.AGENT.value:
+                existing_agent = await self.agent_repo.get_by_user_id(user.id)
+                if not existing_agent:
+                    self.db.add(Agent(user_id=user.id, email=user.email, phone=user.phone))
+            elif normalized_role == UserRole.BUILDER.value:
+                res = await self.db.execute(select(Builder).where(Builder.user_id == user.id))
+                if not res.scalar_one_or_none():
+                    self.db.add(Builder(user_id=user.id, company_name=user.full_name, email=user.email, phone=user.phone))
+
+        await self.db.commit()
+        user = await self.user_repo.get_by_id_with_profiles(user.id)
+        return await self._generate_tokens(user)
+
+    async def send_email_login_otp(self, email: str) -> dict:
+        clean_email = email.strip().lower()
+        user = await self.user_repo.get_by_email(clean_email)
+        if not user:
+            raise NotFoundException("Account not found with this email. Please sign up first.")
+
+        if not user.is_active:
+            raise UnauthorizedException("Account is deactivated. Please contact support.")
+
+        otp = self._generate_otp(6)
+        otp_record = OTPVerification(
+            user_id=user.id,
+            otp=otp,
+            purpose="email_login",
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        )
+        await self.auth_repo.create_otp(otp_record)
+        await self.db.commit()
+
+        await EmailService.send_template_email(
+            to_email=clean_email,
+            subject="99-Hectare Login OTP Code",
+            template_name="emails/otp.html",
+            context={"otp": otp, "expiry_minutes": 15},
+        )
+
+        return {
+            "otp": otp,
+            "message": f"Login OTP sent to {clean_email}",
+            "email": clean_email,
+            "user_id": user.id,
+        }
+
+    async def verify_email_login_otp(self, email: str, otp: str) -> dict:
+        clean_email = email.strip().lower()
+        user = await self.user_repo.get_by_email(clean_email)
+        if not user:
+            raise NotFoundException("Account not found with this email.")
+
+        if not user.is_active:
+            raise UnauthorizedException("Account is deactivated.")
+
+        otp_record = await self.auth_repo.get_latest_otp(user.id, "email_login")
+        if not otp_record:
+            otp_record = await self.auth_repo.get_latest_otp_for_user(user.id)
+
+        if not otp_record:
+            raise BadRequestException("No active login OTP found. Please request a new OTP.")
+
+        if otp_record.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
+            raise BadRequestException("Login OTP expired. Please request a new OTP.")
+
+        if otp_record.otp != otp.strip():
+            raise BadRequestException("Invalid login OTP code. Please check and try again.")
+
+        await self.auth_repo.mark_otp_verified(otp_record)
+        user.is_verified = True
+        await self.db.commit()
+
+        user = await self.user_repo.get_by_id_with_profiles(user.id)
+        return await self._generate_tokens(user)
+
+    # ── Specific Phone Authentication Flow ─────────────────────────
+
+    async def send_phone_signup_otp(
+        self,
+        phone: str,
+        full_name: str | None = None,
+        role: str = "buyer",
+    ) -> dict:
+        clean_phone = phone.strip()
+        user = await self._find_user_by_identifier(clean_phone)
+        if user and user.is_verified:
+            raise ConflictException("Phone number already registered and verified. Please log in.")
+
+        if not user:
+            digits = "".join(c for c in clean_phone if c.isdigit())
+            clean_digits = digits[-10:] if len(digits) >= 10 else digits
+            user_email = f"user_{clean_digits}@99hectares.com"
+            user_name = full_name.strip() if full_name else f"User {clean_digits[-4:]}"
+
+            user = User(
+                full_name=user_name,
+                email=user_email,
+                phone=clean_phone,
+                password_hash=hash_password(secrets.token_urlsafe(16)),
+                role=role.lower() if role.lower() in [r.value for r in UserRole] else UserRole.BUYER.value,
+                is_active=True,
+                is_verified=False,
+            )
+            user = await self.user_repo.create(user)
+            await self.db.commit()
+        else:
+            if full_name and full_name.strip():
+                user.full_name = full_name.strip()
+                await self.db.commit()
+
+        otp = self._generate_otp(6)
+        otp_record = OTPVerification(
+            user_id=user.id,
+            otp=otp,
+            purpose="phone_signup",
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        )
+        await self.auth_repo.create_otp(otp_record)
+        await self.db.commit()
+
+        # Send notification to admin/fallback email if SMS gateway is not yet configured
+        await EmailService.send_template_email(
+            to_email=settings.EMAIL,
+            subject=f"99-Hectare Phone Signup OTP for {clean_phone}",
+            template_name="emails/otp.html",
+            context={"otp": otp, "expiry_minutes": 15},
+        )
+
+        return {
+            "otp": otp,
+            "message": f"OTP successfully sent for {clean_phone}",
+            "phone": clean_phone,
+            "user_id": user.id,
+        }
+
+    async def verify_phone_signup_otp(
+        self,
+        phone: str,
+        otp: str,
+        full_name: str | None = None,
+        role: str = "buyer",
+    ) -> dict:
+        clean_phone = phone.strip()
+        user = await self._find_user_by_identifier(clean_phone)
+        if not user:
+            raise NotFoundException("No account found for this phone number. Please initiate signup first.")
+
+        otp_record = await self.auth_repo.get_latest_otp(user.id, "phone_signup")
+        if not otp_record:
+            otp_record = await self.auth_repo.get_latest_otp_for_user(user.id)
+
+        if not otp_record:
+            raise BadRequestException("No active OTP found. Please request a new OTP.")
+
+        if otp_record.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
+            raise BadRequestException("OTP expired. Please request a new OTP.")
+
+        if otp_record.otp != otp.strip():
+            raise BadRequestException("Invalid OTP code.")
+
+        await self.auth_repo.mark_otp_verified(otp_record)
+        user.is_verified = True
+        if full_name and full_name.strip():
+            user.full_name = full_name.strip()
+
+        normalized_role = role.lower()
+        if normalized_role in [r.value for r in UserRole]:
+            user.role = normalized_role
+            if normalized_role == UserRole.AGENT.value:
+                existing_agent = await self.agent_repo.get_by_user_id(user.id)
+                if not existing_agent:
+                    self.db.add(Agent(user_id=user.id, email=user.email, phone=user.phone))
+            elif normalized_role == UserRole.BUILDER.value:
+                res = await self.db.execute(select(Builder).where(Builder.user_id == user.id))
+                if not res.scalar_one_or_none():
+                    self.db.add(Builder(user_id=user.id, company_name=user.full_name, email=user.email, phone=user.phone))
+
+        await self.db.commit()
+        user = await self.user_repo.get_by_id_with_profiles(user.id)
+        return await self._generate_tokens(user)
+
+    async def send_phone_login_otp(self, phone: str) -> dict:
+        clean_phone = phone.strip()
+        user = await self._find_user_by_identifier(clean_phone)
+        if not user:
+            raise NotFoundException("Account not found with this phone number. Please sign up first.")
+
+        if not user.is_active:
+            raise UnauthorizedException("Account is deactivated.")
+
+        otp = self._generate_otp(6)
+        otp_record = OTPVerification(
+            user_id=user.id,
+            otp=otp,
+            purpose="phone_login",
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        )
+        await self.auth_repo.create_otp(otp_record)
+        await self.db.commit()
+
+        await EmailService.send_template_email(
+            to_email=settings.EMAIL,
+            subject=f"99-Hectare Phone Login OTP for {clean_phone}",
+            template_name="emails/otp.html",
+            context={"otp": otp, "expiry_minutes": 15},
+        )
+
+        return {
+            "otp": otp,
+            "message": f"Login OTP successfully sent for {clean_phone}",
+            "phone": clean_phone,
+            "user_id": user.id,
+        }
+
+    async def verify_phone_login_otp(self, phone: str, otp: str) -> dict:
+        clean_phone = phone.strip()
+        user = await self._find_user_by_identifier(clean_phone)
+        if not user:
+            raise NotFoundException("Account not found with this phone number.")
+
+        if not user.is_active:
+            raise UnauthorizedException("Account is deactivated.")
+
+        otp_record = await self.auth_repo.get_latest_otp(user.id, "phone_login")
+        if not otp_record:
+            otp_record = await self.auth_repo.get_latest_otp_for_user(user.id)
+
+        if not otp_record:
+            raise BadRequestException("No active login OTP found. Please request a new OTP.")
+
+        if otp_record.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
+            raise BadRequestException("Login OTP expired. Please request a new OTP.")
+
+        if otp_record.otp != otp.strip():
+            raise BadRequestException("Invalid login OTP code.")
+
+        await self.auth_repo.mark_otp_verified(otp_record)
+        user.is_verified = True
+        await self.db.commit()
+
+        user = await self.user_repo.get_by_id_with_profiles(user.id)
+        return await self._generate_tokens(user)
+
+    # ── Google OAuth2 Authentication ───────────────────────────────
+
+    async def google_auth(
+        self,
+        credential: str | None = None,
+        access_token: str | None = None,
+        role: str = "buyer",
+    ) -> dict:
+        if not credential and not access_token:
+            raise BadRequestException("Either 'credential' (ID token) or 'access_token' must be provided.")
+
+        google_user_info = None
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            if credential:
+                verify_url = f"https://oauth2.googleapis.com/tokeninfo?id_token={credential}"
+                resp = await client.get(verify_url)
+                if resp.status_code == 200:
+                    google_user_info = resp.json()
+                else:
+                    raise UnauthorizedException("Invalid Google credential/token.")
+            elif access_token:
+                resp = await client.get(
+                    "https://www.googleapis.com/oauth2/v3/userinfo",
+                    headers={"Authorization": f"Bearer {access_token}"},
+                )
+                if resp.status_code == 200:
+                    google_user_info = resp.json()
+                else:
+                    raise UnauthorizedException("Invalid Google access token.")
+
+        if not google_user_info or "email" not in google_user_info:
+            raise UnauthorizedException("Could not retrieve email from Google profile.")
+
+        email = google_user_info["email"].lower()
+        full_name = google_user_info.get("name") or email.split("@")[0]
+
+        user = await self.user_repo.get_by_email(email)
+        if user:
+            if not user.is_active:
+                raise UnauthorizedException("Account is deactivated.")
+            if not user.is_verified:
+                user.is_verified = True
+                await self.db.commit()
+        else:
+            normalized_role = role.lower() if role.lower() in [r.value for r in UserRole] else UserRole.BUYER.value
+            user = User(
+                full_name=full_name,
+                email=email,
+                phone=None,
+                password_hash=hash_password(secrets.token_urlsafe(24)),
+                role=normalized_role,
+                is_active=True,
+                is_verified=True,
+            )
+            user = await self.user_repo.create(user)
+            await self.db.commit()
+
+            if normalized_role == UserRole.AGENT.value:
+                self.db.add(Agent(user_id=user.id, email=user.email))
+                await self.db.commit()
+            elif normalized_role == UserRole.BUILDER.value:
+                self.db.add(Builder(user_id=user.id, company_name=full_name, email=user.email))
+                await self.db.commit()
+
+        user = await self.user_repo.get_by_id_with_profiles(user.id)
+        return await self._generate_tokens(user)
+
+

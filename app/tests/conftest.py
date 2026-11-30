@@ -13,6 +13,7 @@ test_engine = create_async_engine(
     settings.DATABASE_URL,
     poolclass=NullPool,
     echo=False,
+    connect_args={"statement_cache_size": 0},
 )
 
 TestSessionLocal = async_sessionmaker(

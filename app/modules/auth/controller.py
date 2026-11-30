@@ -3,8 +3,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.auth.schemas import (
     BecomeAgentRequest,
     ChangePasswordRequest,
+    EmailLoginSendOTPRequest,
+    EmailLoginVerifyOTPRequest,
+    EmailSignupSendOTPRequest,
+    EmailSignupVerifyOTPRequest,
     ForgotPasswordRequest,
+    GoogleOAuthRequest,
     LoginRequest,
+    PhoneLoginSendOTPRequest,
+    PhoneLoginVerifyOTPRequest,
+    PhoneSignupSendOTPRequest,
+    PhoneSignupVerifyOTPRequest,
     RefreshTokenRequest,
     RegisterRequest,
     RequestOTPRequest,
@@ -86,4 +95,67 @@ class AuthController:
             full_name=body.full_name,
             role=body.role,
         )
+
+    # ── Email Specific Auth Flow ───────────────────────────────────
+
+    async def send_email_signup_otp(self, body: EmailSignupSendOTPRequest) -> dict:
+        return await self.service.send_email_signup_otp(
+            email=body.email,
+            full_name=body.full_name,
+            role=body.role,
+        )
+
+    async def verify_email_signup_otp(self, body: EmailSignupVerifyOTPRequest) -> dict:
+        return await self.service.verify_email_signup_otp(
+            email=body.email,
+            otp=body.otp,
+            full_name=body.full_name,
+            password=body.password,
+            role=body.role,
+        )
+
+    async def send_email_login_otp(self, body: EmailLoginSendOTPRequest) -> dict:
+        return await self.service.send_email_login_otp(email=body.email)
+
+    async def verify_email_login_otp(self, body: EmailLoginVerifyOTPRequest) -> dict:
+        return await self.service.verify_email_login_otp(
+            email=body.email,
+            otp=body.otp,
+        )
+
+    # ── Phone Specific Auth Flow ───────────────────────────────────
+
+    async def send_phone_signup_otp(self, body: PhoneSignupSendOTPRequest) -> dict:
+        return await self.service.send_phone_signup_otp(
+            phone=body.phone,
+            full_name=body.full_name,
+            role=body.role,
+        )
+
+    async def verify_phone_signup_otp(self, body: PhoneSignupVerifyOTPRequest) -> dict:
+        return await self.service.verify_phone_signup_otp(
+            phone=body.phone,
+            otp=body.otp,
+            full_name=body.full_name,
+            role=body.role,
+        )
+
+    async def send_phone_login_otp(self, body: PhoneLoginSendOTPRequest) -> dict:
+        return await self.service.send_phone_login_otp(phone=body.phone)
+
+    async def verify_phone_login_otp(self, body: PhoneLoginVerifyOTPRequest) -> dict:
+        return await self.service.verify_phone_login_otp(
+            phone=body.phone,
+            otp=body.otp,
+        )
+
+    # ── Google OAuth2 Flow ─────────────────────────────────────────
+
+    async def google_auth(self, body: GoogleOAuthRequest) -> dict:
+        return await self.service.google_auth(
+            credential=body.credential,
+            access_token=body.access_token,
+            role=body.role,
+        )
+
 

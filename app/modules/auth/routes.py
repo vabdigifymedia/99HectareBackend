@@ -11,8 +11,17 @@ from app.modules.auth.controller import AuthController
 from app.modules.auth.schemas import (
     BecomeAgentRequest,
     ChangePasswordRequest,
+    EmailLoginSendOTPRequest,
+    EmailLoginVerifyOTPRequest,
+    EmailSignupSendOTPRequest,
+    EmailSignupVerifyOTPRequest,
     ForgotPasswordRequest,
+    GoogleOAuthRequest,
     LoginRequest,
+    PhoneLoginSendOTPRequest,
+    PhoneLoginVerifyOTPRequest,
+    PhoneSignupSendOTPRequest,
+    PhoneSignupVerifyOTPRequest,
     RefreshTokenRequest,
     RegisterRequest,
     RequestOTPRequest,
@@ -188,4 +197,95 @@ async def verify_otp(
 ):
     data = await controller.verify_otp_auth(body)
     return SuccessResponse(message="Authentication successful", data=data)
+
+
+# ── Specific Email Authentication Routes ─────────────────────────
+
+
+@router.post("/email/signup/send-otp", response_model=SuccessResponse)
+async def send_email_signup_otp(
+    body: EmailSignupSendOTPRequest,
+    controller: AuthController = Depends(get_controller),
+):
+    data = await controller.send_email_signup_otp(body)
+    return SuccessResponse(message="Registration OTP sent to email", data=data)
+
+
+@router.post("/email/signup/verify-otp", response_model=SuccessResponse[TokenResponse])
+async def verify_email_signup_otp(
+    body: EmailSignupVerifyOTPRequest,
+    controller: AuthController = Depends(get_controller),
+):
+    data = await controller.verify_email_signup_otp(body)
+    return SuccessResponse(message="Email registration successful", data=data)
+
+
+@router.post("/email/login/send-otp", response_model=SuccessResponse)
+async def send_email_login_otp(
+    body: EmailLoginSendOTPRequest,
+    controller: AuthController = Depends(get_controller),
+):
+    data = await controller.send_email_login_otp(body)
+    return SuccessResponse(message="Login OTP sent to email", data=data)
+
+
+@router.post("/email/login/verify-otp", response_model=SuccessResponse[TokenResponse])
+async def verify_email_login_otp(
+    body: EmailLoginVerifyOTPRequest,
+    controller: AuthController = Depends(get_controller),
+):
+    data = await controller.verify_email_login_otp(body)
+    return SuccessResponse(message="Email login successful", data=data)
+
+
+# ── Specific Phone Authentication Routes ─────────────────────────
+
+
+@router.post("/phone/signup/send-otp", response_model=SuccessResponse)
+async def send_phone_signup_otp(
+    body: PhoneSignupSendOTPRequest,
+    controller: AuthController = Depends(get_controller),
+):
+    data = await controller.send_phone_signup_otp(body)
+    return SuccessResponse(message="Registration OTP sent to phone", data=data)
+
+
+@router.post("/phone/signup/verify-otp", response_model=SuccessResponse[TokenResponse])
+async def verify_phone_signup_otp(
+    body: PhoneSignupVerifyOTPRequest,
+    controller: AuthController = Depends(get_controller),
+):
+    data = await controller.verify_phone_signup_otp(body)
+    return SuccessResponse(message="Phone registration successful", data=data)
+
+
+@router.post("/phone/login/send-otp", response_model=SuccessResponse)
+async def send_phone_login_otp(
+    body: PhoneLoginSendOTPRequest,
+    controller: AuthController = Depends(get_controller),
+):
+    data = await controller.send_phone_login_otp(body)
+    return SuccessResponse(message="Login OTP sent to phone", data=data)
+
+
+@router.post("/phone/login/verify-otp", response_model=SuccessResponse[TokenResponse])
+async def verify_phone_login_otp(
+    body: PhoneLoginVerifyOTPRequest,
+    controller: AuthController = Depends(get_controller),
+):
+    data = await controller.verify_phone_login_otp(body)
+    return SuccessResponse(message="Phone login successful", data=data)
+
+
+# ── Google OAuth2 Route ──────────────────────────────────────────
+
+
+@router.post("/google", response_model=SuccessResponse[TokenResponse])
+async def google_auth(
+    body: GoogleOAuthRequest,
+    controller: AuthController = Depends(get_controller),
+):
+    data = await controller.google_auth(body)
+    return SuccessResponse(message="Google authentication successful", data=data)
+
 

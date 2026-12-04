@@ -84,15 +84,33 @@ async def get_current_admin(
     current_user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Admin:
-    if not current_user.admin_profile:
+    is_super_email = (current_user.email or "").strip().lower() == "admin@99hectares.com"
+    admin = current_user.admin_profile
+    if not admin:
         from sqlalchemy import select
         res = await db.execute(select(Admin).where(Admin.user_id == current_user.id))
         admin = res.scalar_one_or_none()
         if not admin:
-            admin = Admin(user_id=current_user.id, admin_level="SUPER_ADMIN")
+            admin = Admin(
+                user_id=current_user.id,
+                admin_level="SUPER_ADMIN" if is_super_email else "SUB_ADMIN",
+            )
             db.add(admin)
             await db.commit()
             await db.refresh(admin)
-        current_user.admin_profile = admin
-    return current_user.admin_profile
+
+    if is_super_email and admin.admin_level != "SUPER_ADMIN":
+        admin.admin_level = "SUPER_ADMIN"
+        await db.commit()
+        await db.refresh(admin)
+
+    if not admin.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator account is deactivated",
+        )
+
+    admin.user = current_user
+    current_user.admin_profile = admin
+    return admin
 

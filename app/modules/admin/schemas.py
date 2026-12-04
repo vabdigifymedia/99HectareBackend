@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class AdminCreate(BaseModel):
@@ -98,3 +98,67 @@ class VerificationUpdateRequest(BaseModel):
         pattern="^(VERIFIED|REJECTED|PENDING|SUSPENDED)$",
         description="Status to set for agent or builder",
     )
+
+
+class PlatformSettingsResponse(BaseModel):
+    official_inquiry_phone: str | None = None
+    updated_at: datetime | None = None
+
+
+class PlatformSettingsUpdateRequest(BaseModel):
+    official_inquiry_phone: str | None = Field(
+        default=None,
+        max_length=40,
+        description="Official 99 Hectares helpline & WhatsApp phone number",
+    )
+
+
+class AdminMeResponse(BaseModel):
+    id: int
+    user_id: int
+    full_name: str
+    email: EmailStr
+    phone: str | None = None
+    admin_level: str
+    department: str | None = None
+    is_active: bool
+    is_super_admin: bool
+    last_login_at: datetime | None = None
+    created_at: datetime
+
+
+class SubadminCreateRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=150)
+    email: EmailStr
+    password: str = Field(min_length=6, max_length=128)
+    phone: str | None = Field(default=None, max_length=20)
+    department: str | None = Field(default=None, max_length=100)
+    admin_level: str = Field(
+        default="SUB_ADMIN",
+        pattern="^(SUB_ADMIN|MODERATOR)$",
+    )
+
+
+class SubadminUpdateRequest(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=150)
+    department: str | None = Field(default=None, max_length=100)
+    admin_level: str | None = Field(
+        default=None,
+        pattern="^(SUB_ADMIN|MODERATOR)$",
+    )
+    is_active: bool | None = None
+
+
+class SubadminResponse(BaseModel):
+    id: int
+    user_id: int
+    full_name: str
+    email: str
+    phone: str | None = None
+    admin_level: str
+    department: str | None = None
+    is_active: bool
+    is_super_admin: bool
+    last_login_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime

@@ -109,9 +109,10 @@ class AuthService:
             await self.db.flush()
 
         elif normalized_role == UserRole.ADMIN.value:
+            is_super = email.strip().lower() == "admin@99hectares.com"
             admin = Admin(
                 user_id=user.id,
-                admin_level="SUPER_ADMIN",
+                admin_level="SUPER_ADMIN" if is_super else "SUB_ADMIN",
             )
             self.db.add(admin)
             await self.db.flush()
@@ -130,6 +131,15 @@ class AuthService:
 
         if not user.is_active:
             raise UnauthorizedException("Account is deactivated")
+
+        if (user.role or "").lower() == UserRole.ADMIN.value:
+            res = await self.db.execute(select(Admin).where(Admin.user_id == user.id))
+            admin_profile = res.scalar_one_or_none()
+            if admin_profile:
+                if not admin_profile.is_active:
+                    raise UnauthorizedException("Administrator account is deactivated")
+                admin_profile.last_login_at = datetime.now(timezone.utc)
+                await self.db.flush()
 
         return await self._generate_tokens(user)
 
@@ -261,9 +271,13 @@ class AuthService:
     # ── Password Reset ─────────────────────────────────────────────
 
     async def request_password_reset(self, email: str) -> str:
-        user = await self.user_repo.get_by_email(email)
+        clean_email = email.strip().lower()
+        user = await self.user_repo.get_by_email(clean_email)
         if not user:
-            raise NotFoundException("User not found")
+            raise NotFoundException("No account found with this email address")
+
+        if not user.is_active:
+            raise UnauthorizedException("Account is deactivated. Please contact administrator.")
 
         otp = self._generate_otp()
         otp_record = OTPVerification(
@@ -276,7 +290,7 @@ class AuthService:
         await self.db.commit()
 
         await EmailService.send_template_email(
-            to_email=settings.EMAIL,
+            to_email=user.email,
             subject="99-Hectare Password Reset Code",
             template_name="emails/otp.html",
             context={
@@ -285,12 +299,33 @@ class AuthService:
             },
         )
 
+        # For platform domain alias emails (e.g. admin@99hectares.com), also send a copy
+        # to the configured system recovery email so OTP is always deliverable.
+        if (
+            user.email.strip().lower().endswith("@99hectares.com")
+            and settings.EMAIL
+            and settings.EMAIL.strip().lower() != user.email.strip().lower()
+        ):
+            try:
+                await EmailService.send_template_email(
+                    to_email=settings.EMAIL.strip(),
+                    subject=f"99-Hectare Password Reset Code ({user.email})",
+                    template_name="emails/otp.html",
+                    context={
+                        "otp": otp,
+                        "expiry_minutes": 10,
+                    },
+                )
+            except Exception:
+                pass
+
         return otp
 
-    async def reset_password(self, email: str, otp: str, new_password: str) -> None:
-        user = await self.user_repo.get_by_email(email)
+    async def verify_password_reset_otp(self, email: str, otp: str) -> None:
+        clean_email = email.strip().lower()
+        user = await self.user_repo.get_by_email(clean_email)
         if not user:
-            raise NotFoundException("User not found")
+            raise NotFoundException("No account found with this email address")
 
         otp_record = await self.auth_repo.get_latest_otp(user.id, "password_reset")
         if not otp_record:
@@ -301,11 +336,30 @@ class AuthService:
         ):
             raise BadRequestException("Reset code expired. Request a new one.")
 
-        if otp_record.otp != otp:
+        if otp_record.otp != otp.strip():
+            raise BadRequestException("Invalid reset code")
+
+    async def reset_password(self, email: str, otp: str, new_password: str) -> None:
+        clean_email = email.strip().lower()
+        user = await self.user_repo.get_by_email(clean_email)
+        if not user:
+            raise NotFoundException("No account found with this email address")
+
+        otp_record = await self.auth_repo.get_latest_otp(user.id, "password_reset")
+        if not otp_record:
+            raise BadRequestException("No reset code found. Request a new one.")
+
+        if otp_record.expires_at.replace(tzinfo=timezone.utc) < datetime.now(
+            timezone.utc
+        ):
+            raise BadRequestException("Reset code expired. Request a new one.")
+
+        if otp_record.otp != otp.strip():
             raise BadRequestException("Invalid reset code")
 
         await self.auth_repo.mark_otp_verified(otp_record)
         user.password_hash = hash_password(new_password)
+        user.is_verified = True
         await self.auth_repo.revoke_all_user_tokens(user.id)
         await self.db.commit()
 

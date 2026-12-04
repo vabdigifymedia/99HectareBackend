@@ -1,6 +1,9 @@
 from fastapi import APIRouter
 
-from app.modules.admin.routes import router as admin_router
+from app.modules.admin.routes import (
+    public_settings_router,
+    router as admin_router,
+)
 from app.modules.agents.routes import router as agents_router
 from app.modules.amenities.routes import router as amenities_router
 from app.modules.auth.routes import router as auth_router
@@ -28,3 +31,4 @@ router.include_router(builders_router)
 router.include_router(reports_router)
 router.include_router(users_router)
 router.include_router(admin_router)
+router.include_router(public_settings_router)

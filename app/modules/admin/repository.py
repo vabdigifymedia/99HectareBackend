@@ -1,7 +1,8 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from app.modules.admin.models import Admin, AdminActionLog
+from app.modules.admin.models import Admin, AdminActionLog, PlatformSetting
 
 
 class AdminRepository:
@@ -10,15 +11,54 @@ class AdminRepository:
 
     async def get_by_id(self, admin_id: int) -> Admin | None:
         result = await self.db.execute(
-            select(Admin).where(Admin.id == admin_id)
+            select(Admin)
+            .options(selectinload(Admin.user))
+            .where(Admin.id == admin_id)
         )
         return result.scalar_one_or_none()
 
     async def get_by_user_id(self, user_id: int) -> Admin | None:
         result = await self.db.execute(
-            select(Admin).where(Admin.user_id == user_id)
+            select(Admin)
+            .options(selectinload(Admin.user))
+            .where(Admin.user_id == user_id)
         )
         return result.scalar_one_or_none()
+
+    async def list_all_with_users(self) -> list[Admin]:
+        result = await self.db.execute(
+            select(Admin)
+            .options(selectinload(Admin.user))
+            .order_by(Admin.created_at.desc())
+        )
+        return list(result.scalars().all())
+
+    async def get_setting(self, key: str) -> PlatformSetting | None:
+        result = await self.db.execute(
+            select(PlatformSetting).where(PlatformSetting.key == key)
+        )
+        return result.scalar_one_or_none()
+
+    async def upsert_setting(
+        self,
+        key: str,
+        value: str | None,
+        admin_id: int | None = None,
+    ) -> PlatformSetting:
+        setting = await self.get_setting(key)
+        if setting:
+            setting.value = value
+            setting.updated_by_admin_id = admin_id
+        else:
+            setting = PlatformSetting(
+                key=key,
+                value=value,
+                updated_by_admin_id=admin_id,
+            )
+            self.db.add(setting)
+        await self.db.flush()
+        await self.db.refresh(setting)
+        return setting
 
     async def log_action(
         self,

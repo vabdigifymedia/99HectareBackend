@@ -68,6 +68,9 @@ class AuthController:
     async def request_password_reset(self, body: ForgotPasswordRequest) -> str:
         return await self.service.request_password_reset(email=body.email)
 
+    async def verify_password_reset_otp(self, body: VerifyOTPRequest) -> None:
+        await self.service.verify_password_reset_otp(email=body.email, otp=body.otp)
+
     async def reset_password(self, body: ResetPasswordRequest) -> None:
         await self.service.reset_password(
             email=body.email, otp=body.otp, new_password=body.new_password

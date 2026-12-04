@@ -21,6 +21,7 @@ from app.modules.auth.models import (
 from app.modules.admin.models import (
     Admin,
     AdminActionLog,
+    PlatformSetting,
 )
 
 
@@ -156,6 +157,7 @@ __all__ = [
     # Admin
     "Admin",
     "AdminActionLog",
+    "PlatformSetting",
 
     # Locations
     "Country",

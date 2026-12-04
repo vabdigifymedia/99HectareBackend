@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 import smtplib
 
@@ -54,22 +55,22 @@ class EmailService:
             )
         )
 
-        with smtplib.SMTP(
-            settings.SMTP_HOST,
-            settings.SMTP_PORT,
-        ) as server:
+        def _send_sync() -> None:
+            with smtplib.SMTP(
+                settings.SMTP_HOST,
+                settings.SMTP_PORT,
+            ) as server:
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+                server.login(
+                    settings.SMTP_USERNAME,
+                    settings.SMTP_PASSWORD,
+                )
+                server.sendmail(
+                    settings.SMTP_FROM_EMAIL,
+                    to_email,
+                    message.as_string(),
+                )
 
-            server.ehlo()
-            server.starttls()
-            server.ehlo()
-
-            server.login(
-                settings.SMTP_USERNAME,
-                settings.SMTP_PASSWORD,
-            )
-
-            server.sendmail(
-                settings.SMTP_FROM_EMAIL,
-                to_email,
-                message.as_string(),
-            )
+        await asyncio.to_thread(_send_sync)

@@ -2,6 +2,13 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.admin.models import Admin
+from app.modules.admin.schemas import (
+    AdminMeResponse,
+    PlatformSettingsResponse,
+    SubadminCreateRequest,
+    SubadminResponse,
+    SubadminUpdateRequest,
+)
 from app.modules.admin.service import AdminService
 from app.modules.agents.models import Agent
 from app.modules.builders.models import Builder
@@ -107,3 +114,41 @@ class AdminController:
         reason: str | None = None,
     ) -> InquiryResponse:
         return await self.service.reject_inquiry(admin=admin, inquiry_id=inquiry_id, reason=reason)
+
+    async def get_platform_settings(self) -> PlatformSettingsResponse:
+        return await self.service.get_platform_settings()
+
+    async def update_platform_settings(
+        self,
+        admin: Admin,
+        official_inquiry_phone: str | None = None,
+    ) -> PlatformSettingsResponse:
+        return await self.service.update_platform_settings(
+            admin=admin,
+            official_inquiry_phone=official_inquiry_phone,
+        )
+
+    async def get_admin_me(self, admin: Admin) -> AdminMeResponse:
+        return await self.service.get_admin_me(admin=admin)
+
+    async def list_subadmins(self, admin: Admin) -> list[SubadminResponse]:
+        return await self.service.list_subadmins(admin=admin)
+
+    async def create_subadmin(
+        self,
+        admin: Admin,
+        data: SubadminCreateRequest,
+    ) -> SubadminResponse:
+        return await self.service.create_subadmin(admin=admin, data=data)
+
+    async def update_subadmin(
+        self,
+        admin: Admin,
+        subadmin_id: int,
+        data: SubadminUpdateRequest,
+    ) -> SubadminResponse:
+        return await self.service.update_subadmin(admin=admin, subadmin_id=subadmin_id, data=data)
+
+    async def delete_subadmin(self, admin: Admin, subadmin_id: int) -> None:
+        await self.service.delete_subadmin(admin=admin, subadmin_id=subadmin_id)
+        

@@ -2,9 +2,23 @@ from datetime import datetime, timezone
 from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.exceptions import NotFoundException
+from app.common.enums import UserRole
+from app.common.exceptions import (
+    BadRequestException,
+    ConflictException,
+    ForbiddenException,
+    NotFoundException,
+)
+from app.core.security import hash_password
 from app.modules.admin.models import Admin
 from app.modules.admin.repository import AdminRepository
+from app.modules.admin.schemas import (
+    AdminMeResponse,
+    PlatformSettingsResponse,
+    SubadminCreateRequest,
+    SubadminResponse,
+    SubadminUpdateRequest,
+)
 from app.modules.agents.models import Agent
 from app.modules.agents.repository import AgentRepository
 from app.modules.builders.models import Builder
@@ -260,3 +274,225 @@ class AdminService:
         )
         await self.db.commit()
         return rejected
+
+    # ── Platform Settings (Official Helpline Phone) ───────────────────
+
+    OFFICIAL_INQUIRY_PHONE_KEY = "official_inquiry_phone"
+
+    async def get_platform_settings(self) -> PlatformSettingsResponse:
+        setting = await self.repo.get_setting(self.OFFICIAL_INQUIRY_PHONE_KEY)
+        return PlatformSettingsResponse(
+            official_inquiry_phone=setting.value if setting and setting.value else None,
+            updated_at=setting.updated_at if setting else None,
+        )
+
+    async def update_platform_settings(
+        self,
+        admin: Admin,
+        official_inquiry_phone: str | None,
+    ) -> PlatformSettingsResponse:
+        cleaned = (official_inquiry_phone or "").strip()
+        if cleaned:
+            digits = "".join(c for c in cleaned if c.isdigit())
+            if len(digits) < 7:
+                raise BadRequestException(
+                    "Please enter a valid official helpline number with at least 7 digits."
+                )
+        stored_value = cleaned or None
+        setting = await self.repo.upsert_setting(
+            key=self.OFFICIAL_INQUIRY_PHONE_KEY,
+            value=stored_value,
+            admin_id=admin.id,
+        )
+        await self.repo.log_action(
+            admin_id=admin.id,
+            action="UPDATE_PLATFORM_SETTINGS",
+            entity_type="PlatformSetting",
+            entity_id=setting.id,
+            description=(
+                f"Official inquiry helpline set to {stored_value}"
+                if stored_value
+                else "Official inquiry helpline cleared"
+            ),
+        )
+        await self.db.commit()
+        return PlatformSettingsResponse(
+            official_inquiry_phone=setting.value,
+            updated_at=setting.updated_at,
+        )
+
+    # ── Superadmin & Subadmin Management ──────────────────────────────
+
+    SUPER_ADMIN_EMAIL = "admin@99hectares.com"
+
+    @classmethod
+    def _is_superadmin(cls, admin: Admin) -> bool:
+        email = (admin.user.email if admin.user else "").strip().lower()
+        return email == cls.SUPER_ADMIN_EMAIL
+
+    @classmethod
+    def _require_superadmin(cls, admin: Admin) -> None:
+        if not cls._is_superadmin(admin):
+            raise ForbiddenException(
+                "Only the Super Admin (admin@99hectares.com) is authorized to create or manage subadmins."
+            )
+
+    @classmethod
+    def _serialize_subadmin(cls, admin_obj: Admin) -> SubadminResponse:
+        user = admin_obj.user
+        email = (user.email if user else "") or ""
+        is_super = email.strip().lower() == cls.SUPER_ADMIN_EMAIL
+        return SubadminResponse(
+            id=admin_obj.id,
+            user_id=admin_obj.user_id,
+            full_name=(user.full_name if user else "Administrator") or "Administrator",
+            email=email,
+            phone=user.phone if user else None,
+            admin_level="SUPER_ADMIN" if is_super else admin_obj.admin_level,
+            department=admin_obj.department,
+            is_active=bool(admin_obj.is_active and (user.is_active if user else True)),
+            is_super_admin=is_super,
+            last_login_at=admin_obj.last_login_at,
+            created_at=admin_obj.created_at,
+            updated_at=admin_obj.updated_at,
+        )
+
+    async def get_admin_me(self, admin: Admin) -> AdminMeResponse:
+        user = admin.user
+        email = (user.email if user else "") or ""
+        is_super = email.strip().lower() == self.SUPER_ADMIN_EMAIL
+        return AdminMeResponse(
+            id=admin.id,
+            user_id=admin.user_id,
+            full_name=(user.full_name if user else "Administrator") or "Administrator",
+            email=email,
+            phone=user.phone if user else None,
+            admin_level="SUPER_ADMIN" if is_super else admin.admin_level,
+            department=admin.department,
+            is_active=admin.is_active,
+            is_super_admin=is_super,
+            last_login_at=admin.last_login_at,
+            created_at=admin.created_at,
+        )
+
+    async def list_subadmins(self, admin: Admin) -> list[SubadminResponse]:
+        self._require_superadmin(admin)
+        admins = await self.repo.list_all_with_users()
+        return [self._serialize_subadmin(a) for a in admins if a.user]
+
+    async def create_subadmin(
+        self,
+        admin: Admin,
+        data: SubadminCreateRequest,
+    ) -> SubadminResponse:
+        self._require_superadmin(admin)
+
+        clean_email = data.email.strip().lower()
+        if clean_email == self.SUPER_ADMIN_EMAIL:
+            raise BadRequestException("Cannot create a subadmin with the Super Admin email.")
+
+        existing_email = await self.user_service.repo.get_by_email(clean_email)
+        if existing_email:
+            raise ConflictException(f"Email '{clean_email}' is already registered.")
+
+        clean_phone = data.phone.strip() if data.phone and data.phone.strip() else None
+        if clean_phone:
+            existing_phone = await self.user_service.repo.get_by_phone(clean_phone)
+            if existing_phone:
+                raise ConflictException("Phone number is already registered to another user.")
+
+        user = User(
+            full_name=data.full_name.strip(),
+            email=clean_email,
+            phone=clean_phone,
+            password_hash=hash_password(data.password),
+            role=UserRole.ADMIN.value,
+            is_active=True,
+            is_verified=True,
+        )
+        user = await self.user_service.repo.create(user)
+
+        subadmin = Admin(
+            user_id=user.id,
+            admin_level=data.admin_level or "SUB_ADMIN",
+            department=data.department.strip() if data.department and data.department.strip() else None,
+            is_active=True,
+        )
+        self.db.add(subadmin)
+        await self.db.flush()
+
+        await self.repo.log_action(
+            admin_id=admin.id,
+            action="CREATE_SUBADMIN",
+            entity_type="Admin",
+            entity_id=subadmin.id,
+            description=f"Subadmin created for {clean_email} ({subadmin.admin_level})",
+        )
+        await self.db.commit()
+
+        created = await self.repo.get_by_id(subadmin.id)
+        return self._serialize_subadmin(created or subadmin)
+
+    async def update_subadmin(
+        self,
+        admin: Admin,
+        subadmin_id: int,
+        data: SubadminUpdateRequest,
+    ) -> SubadminResponse:
+        self._require_superadmin(admin)
+        target = await self.repo.get_by_id(subadmin_id)
+        if not target:
+            raise NotFoundException(f"Admin with ID {subadmin_id} not found")
+
+        if target.id == admin.id or (
+            target.user and target.user.email.strip().lower() == self.SUPER_ADMIN_EMAIL
+        ):
+            raise BadRequestException("Cannot modify or deactivate the Super Admin account here.")
+
+        if data.full_name is not None and target.user:
+            target.user.full_name = data.full_name.strip()
+        if data.department is not None:
+            target.department = data.department.strip() or None
+        if data.admin_level is not None:
+            target.admin_level = data.admin_level
+        if data.is_active is not None:
+            target.is_active = data.is_active
+            if target.user:
+                target.user.is_active = data.is_active
+
+        await self.repo.log_action(
+            admin_id=admin.id,
+            action="UPDATE_SUBADMIN",
+            entity_type="Admin",
+            entity_id=target.id,
+            description=f"Updated subadmin #{target.id} (active={target.is_active}, level={target.admin_level})",
+        )
+        await self.db.commit()
+        refreshed = await self.repo.get_by_id(target.id)
+        return self._serialize_subadmin(refreshed or target)
+
+    async def delete_subadmin(self, admin: Admin, subadmin_id: int) -> None:
+        self._require_superadmin(admin)
+        target = await self.repo.get_by_id(subadmin_id)
+        if not target:
+            raise NotFoundException(f"Admin with ID {subadmin_id} not found")
+
+        if target.id == admin.id or (
+            target.user and target.user.email.strip().lower() == self.SUPER_ADMIN_EMAIL
+        ):
+            raise BadRequestException("Cannot delete the Super Admin account.")
+
+        target_email = target.user.email if target.user else f"admin#{subadmin_id}"
+        if target.user:
+            await self.db.delete(target.user)
+        else:
+            await self.db.delete(target)
+
+        await self.repo.log_action(
+            admin_id=admin.id,
+            action="DELETE_SUBADMIN",
+            entity_type="Admin",
+            entity_id=subadmin_id,
+            description=f"Deleted subadmin {target_email}",
+        )
+        await self.db.commit()

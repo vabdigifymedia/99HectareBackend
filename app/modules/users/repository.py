@@ -27,7 +27,10 @@ class UserRepository:
         return result.scalar_one_or_none()
 
     async def get_by_email(self, email: str) -> User | None:
-        result = await self.db.execute(select(User).where(User.email == email))
+        clean_email = email.strip().lower()
+        result = await self.db.execute(
+            select(User).where(func.lower(User.email) == clean_email)
+        )
         return result.scalar_one_or_none()
 
     async def get_by_phone(self, phone: str) -> User | None:

@@ -137,10 +137,22 @@ async def request_password_reset(
     body: ForgotPasswordRequest,
     controller: AuthController = Depends(get_controller),
 ):
-    otp = await controller.request_password_reset(body)
+    await controller.request_password_reset(body)
     return SuccessResponse(
         message="Password reset code sent to your email",
-        data={"otp": otp},
+        data={"email": body.email.strip().lower()},
+    )
+
+
+@router.post("/forgot-password/verify", response_model=SuccessResponse)
+async def verify_password_reset_otp(
+    body: VerifyOTPRequest,
+    controller: AuthController = Depends(get_controller),
+):
+    await controller.verify_password_reset_otp(body)
+    return SuccessResponse(
+        message="Email OTP verified successfully",
+        data={"verified": True},
     )
 
 

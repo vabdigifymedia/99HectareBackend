@@ -10,9 +10,15 @@ from app.core.dependencies import get_current_admin
 from app.modules.admin.controller import AdminController
 from app.modules.admin.models import Admin
 from app.modules.admin.schemas import (
+    AdminMeResponse,
     InquiryAdminActionRequest,
+    PlatformSettingsResponse,
+    PlatformSettingsUpdateRequest,
     PropertyRejectRequest,
     ReportResolveRequest,
+    SubadminCreateRequest,
+    SubadminResponse,
+    SubadminUpdateRequest,
     VerificationUpdateRequest,
 )
 from app.modules.agents.schemas import AgentResponse
@@ -23,6 +29,7 @@ from app.modules.reports.schemas import ReportResponse
 from app.modules.users.schemas import UserResponse
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+public_settings_router = APIRouter(prefix="/settings", tags=["settings"])
 
 
 def get_controller(
@@ -339,3 +346,146 @@ async def admin_reject_inquiry(
         message="Inquiry rejected by admin",
         data=rejected,
     )
+
+
+# ── Platform Settings (Official Helpline Phone) ───────────────────────
+
+
+@public_settings_router.get(
+    "/public",
+    response_model=SuccessResponse[PlatformSettingsResponse],
+    summary="Public platform settings",
+    description="Returns public platform configuration such as the official 99 Hectares inquiry helpline phone.",
+)
+async def get_public_settings(
+    controller: AdminController = Depends(get_controller),
+):
+    settings_data = await controller.get_platform_settings()
+    return SuccessResponse(
+        message="Platform settings retrieved",
+        data=settings_data,
+    )
+
+
+@router.get(
+    "/settings",
+    response_model=SuccessResponse[PlatformSettingsResponse],
+    summary="Get admin platform settings",
+    description="Retrieve global platform configuration including the official company inquiry phone.",
+)
+async def admin_get_settings(
+    current_admin: Annotated[Admin, Depends(get_current_admin)],
+    controller: AdminController = Depends(get_controller),
+):
+    settings_data = await controller.get_platform_settings()
+    return SuccessResponse(
+        message="Platform settings retrieved",
+        data=settings_data,
+    )
+
+
+@router.put(
+    "/settings",
+    response_model=SuccessResponse[PlatformSettingsResponse],
+    summary="Update admin platform settings",
+    description="Persist global platform settings such as the official 99 Hectares company helpline phone.",
+)
+async def admin_update_settings(
+    body: PlatformSettingsUpdateRequest,
+    current_admin: Annotated[Admin, Depends(get_current_admin)],
+    controller: AdminController = Depends(get_controller),
+):
+    settings_data = await controller.update_platform_settings(
+        admin=current_admin,
+        official_inquiry_phone=body.official_inquiry_phone,
+    )
+    return SuccessResponse(
+        message="Platform settings updated successfully",
+        data=settings_data,
+    )
+
+
+# ── Admin Profile & Superadmin Subadmin Management ────────────────────
+
+
+@router.get(
+    "/me",
+    response_model=SuccessResponse[AdminMeResponse],
+    summary="Get current admin profile & privileges",
+)
+async def admin_get_me(
+    current_admin: Annotated[Admin, Depends(get_current_admin)],
+    controller: AdminController = Depends(get_controller),
+):
+    profile = await controller.get_admin_me(admin=current_admin)
+    return SuccessResponse(
+        message="Admin profile retrieved",
+        data=profile,
+    )
+
+
+@router.get(
+    "/subadmins",
+    response_model=SuccessResponse[list[SubadminResponse]],
+    summary="List all subadmins (Superadmin only)",
+)
+async def admin_list_subadmins(
+    current_admin: Annotated[Admin, Depends(get_current_admin)],
+    controller: AdminController = Depends(get_controller),
+):
+    items = await controller.list_subadmins(admin=current_admin)
+    return SuccessResponse(
+        message="Subadmin directory retrieved",
+        data=items,
+    )
+
+
+@router.post(
+    "/subadmins",
+    response_model=SuccessResponse[SubadminResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a new subadmin (Superadmin admin@99hectares.com only)",
+)
+async def admin_create_subadmin(
+    body: SubadminCreateRequest,
+    current_admin: Annotated[Admin, Depends(get_current_admin)],
+    controller: AdminController = Depends(get_controller),
+):
+    created = await controller.create_subadmin(admin=current_admin, data=body)
+    return SuccessResponse(
+        message="Subadmin account created successfully",
+        data=created,
+    )
+
+
+@router.patch(
+    "/subadmins/{id}",
+    response_model=SuccessResponse[SubadminResponse],
+    summary="Update subadmin status or department (Superadmin only)",
+)
+async def admin_update_subadmin(
+    id: int,
+    body: SubadminUpdateRequest,
+    current_admin: Annotated[Admin, Depends(get_current_admin)],
+    controller: AdminController = Depends(get_controller),
+):
+    updated = await controller.update_subadmin(admin=current_admin, subadmin_id=id, data=body)
+    return SuccessResponse(
+        message="Subadmin updated successfully",
+        data=updated,
+    )
+
+
+@router.delete(
+    "/subadmins/{id}",
+    response_model=SuccessResponse,
+    summary="Delete a subadmin (Superadmin only)",
+)
+async def admin_delete_subadmin(
+    id: int,
+    current_admin: Annotated[Admin, Depends(get_current_admin)],
+    controller: AdminController = Depends(get_controller),
+):
+    await controller.delete_subadmin(admin=current_admin, subadmin_id=id)
+    return SuccessResponse(message="Subadmin deleted successfully")
+
